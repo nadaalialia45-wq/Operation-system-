@@ -1,0 +1,399 @@
+import random
+import matplotlib.pyplot as plt
+
+class Process:
+    def __init__(self, pid, arrival, burst, priority):
+        self.pid = pid
+        self.arrival = arrival
+        self.burst = burst
+        self.priority = priority
+        self.reset()
+
+    def reset(self):
+        self.remaining = self.burst
+        self.start_time = None
+        self.completion = None
+        self.waiting = 0
+        self.turnaround = 0
+        self.response = None
+
+def clone_processes(processes):
+    cloned = []
+    for p in processes:
+        cloned.append(Process(p.pid, p.arrival, p.burst, p.priority))
+    return cloned
+
+def compute_metrics(processes):
+    for p in processes:
+        p.turnaround = p.completion - p.arrival
+        p.waiting = p.turnaround - p.burst
+        if p.start_time is None:
+            p.response = 0
+        else:
+            p.response = p.start_time - p.arrival
+
+def averages(processes):
+    n = len(processes)
+    avg_wt = sum(p.waiting for p in processes) / n
+    avg_tat = sum(p.turnaround for p in processes) / n
+    avg_rt = sum(p.response for p in processes) / n
+    return avg_wt, avg_tat, avg_rt
+
+def print_results(title, processes, gantt):
+    print("\n" + "=" * 70)
+    print(title)
+    print("=" * 70)
+    print("\nGantt Chart")
+    print("-----------")
+    timeline = "0"
+    labels = "| "
+    for pid, start, end in gantt:
+        labels += f"P{pid} | "
+        timeline += f"  {end}"
+    print(labels)
+    print(timeline)
+    print("\nDetails")
+    header = "{:<4} {:<4} {:<4} {:<4} {:<4} {:<4} {:<4} {:<4}".format(
+        "PID", "AT", "BT", "PR", "ST", "CT", "WT", "TAT"
+    )
+    print(header + " RT")
+    for p in sorted(processes, key=lambda x: x.pid):
+        st = p.start_time if p.start_time is not None else 0
+        row = "{:<4} {:<4} {:<4} {:<4} {:<4} {:<4} {:<4} {:<4} {}".format(
+            p.pid, p.arrival, p.burst, p.priority, st,
+            p.completion, p.waiting, p.turnaround, p.response
+        )
+        print(row)
+    avg_wt, avg_tat, avg_rt = averages(processes)
+    print("\nAverage WT :", avg_wt)
+    print("Average TAT:", avg_tat)
+    print("Average RT :", avg_rt)
+    return {"WT": avg_wt, "TAT": avg_tat, "RT": avg_rt}
+
+def plot_gantt_chart(gantt, title):
+    if not gantt:
+        return
+    fig, ax = plt.subplots()
+    pids = sorted(set(pid for pid, _, _ in gantt))
+    base_colors = ["tab:blue", "tab:orange", "tab:green", "tab:red",
+                   "tab:purple", "tab:brown", "tab:pink", "tab:gray"]
+    color_map = {}
+    for i, pid in enumerate(pids):
+        color_map[pid] = base_colors[i % len(base_colors)]
+    for pid, start, end in gantt:
+        ax.barh(0, end - start, left=start,
+                color=color_map[pid], edgecolor="black")
+        ax.text((start + end) / 2, 0, f"P{pid}",
+                ha="center", va="center", color="white", fontsize=9)
+    ax.set_yticks([])
+    ax.set_xlabel("Time")
+    ax.set_title(title)
+    plt.grid(axis="x", linestyle="--", alpha=0.4)
+    plt.tight_layout()
+    plt.show()
+
+def plot_comparison(metrics):
+    algos = list(metrics.keys())
+    wt = [metrics[a]["WT"] for a in algos]
+    tat = [metrics[a]["TAT"] for a in algos]
+    rt = [metrics[a]["RT"] for a in algos]
+    colors = ["tab:blue", "tab:green", "tab:orange", "tab:red"]
+
+    x = range(len(algos))
+    plt.figure()
+    plt.bar(x, wt, color=colors)
+    plt.xticks(x, algos)
+    plt.ylabel("Average Waiting Time")
+    plt.title("Waiting Time Comparison")
+    plt.grid(axis="y", linestyle="--", alpha=0.4)
+    plt.tight_layout()
+    plt.show()
+
+    plt.figure()
+    plt.bar(x, tat, color=colors)
+    plt.xticks(x, algos)
+    plt.ylabel("Average Turnaround Time")
+    plt.title("Turnaround Time Comparison")
+    plt.grid(axis="y", linestyle="--", alpha=0.4)
+    plt.tight_layout()
+    plt.show()
+
+    plt.figure()
+    plt.bar(x, rt, color=colors)
+    plt.xticks(x, algos)
+    plt.ylabel("Average Response Time")
+    plt.title("Response Time Comparison")
+    plt.grid(axis="y", linestyle="--", alpha=0.4)
+    plt.tight_layout()
+    plt.show()
+
+def schedule_fcfs(processes):
+    procs = clone_processes(processes)
+    procs.sort(key=lambda p: (p.arrival, p.pid))
+    time = 0
+    gantt = []
+    for p in procs:
+        if time < p.arrival:
+            time = p.arrival
+        p.start_time = time
+        time += p.burst
+        p.completion = time
+        gantt.append((p.pid, p.start_time, p.completion))
+    compute_metrics(procs)
+    return procs, gantt
+
+def schedule_sjf(processes):
+    procs = clone_processes(processes)
+    time = 0
+    completed = 0
+    n = len(procs)
+    gantt = []
+    while completed < n:
+        available = [p for p in procs if p.arrival <= time and p.completion is None]
+        if not available:
+            time = min(p.arrival for p in procs if p.completion is None)
+            continue
+        chosen = min(available, key=lambda p: (p.burst, p.arrival, p.pid))
+        chosen.start_time = time
+        time += chosen.burst
+        chosen.completion = time
+        completed += 1
+        gantt.append((chosen.pid, chosen.start_time, chosen.completion))
+    compute_metrics(procs)
+    return procs, gantt
+
+def schedule_priority(processes):
+    procs = clone_processes(processes)
+    time = 0
+    completed = 0
+    n = len(procs)
+    gantt = []
+    while completed < n:
+        available = [p for p in procs if p.arrival <= time and p.completion is None]
+        if not available:
+            time = min(p.arrival for p in procs if p.completion is None)
+            continue
+        chosen = min(available, key=lambda p: (p.priority, p.arrival, p.pid))
+        chosen.start_time = time
+        time += chosen.burst
+        chosen.completion = time
+        completed += 1
+        gantt.append((chosen.pid, chosen.start_time, chosen.completion))
+    compute_metrics(procs)
+    return procs, gantt
+
+def schedule_rr(processes, quantum):
+    procs = clone_processes(processes)
+    time = 0
+    gantt = []
+    queue = []
+    procs.sort(key=lambda p: p.arrival)
+    i = 0
+    n = len(procs)
+    completed = 0
+    while completed < n:
+        while i < n and procs[i].arrival <= time:
+            queue.append(procs[i])
+            i += 1
+        if not queue:
+            if i < n:
+                time = procs[i].arrival
+                continue
+            else:
+                break
+        p = queue.pop(0)
+        if p.start_time is None:
+            p.start_time = time
+        run_time = min(quantum, p.remaining)
+        start = time
+        time += run_time
+        p.remaining -= run_time
+        end = time
+        gantt.append((p.pid, start, end))
+        while i < n and procs[i].arrival <= time:
+            queue.append(procs[i])
+            i += 1
+        if p.remaining > 0:
+            queue.append(p)
+        else:
+            p.completion = time
+            completed += 1
+    compute_metrics(procs)
+    return procs, gantt
+
+def generate_random_processes(count):
+    processes = []
+    current_arrival = random.randint(0, 3)
+    for pid in range(1, count + 1):
+        arrival = current_arrival + random.randint(0, 3)
+        burst = random.randint(3, 12)
+        priority = random.randint(1, 5)
+        processes.append(Process(pid, arrival, burst, priority))
+        current_arrival = arrival
+    return processes
+
+def manual_processes():
+    n = int(input("Enter number of processes: "))
+    processes = []
+    for pid in range(1, n + 1):
+        at = int(input(f"Arrival time of P{pid}: "))
+        bt = int(input(f"Burst time of P{pid}: "))
+        pr = int(input(f"Priority of P{pid} (1 = highest): "))
+        processes.append(Process(pid, at, bt, pr))
+    return processes
+
+def print_processes_list(processes):
+    print("\nProcesses:")
+    print("{:<4} {:<4} {:<4} {:<4}".format("PID", "AT", "BT", "PR"))
+    for p in processes:
+        print("{:<4} {:<4} {:<4} {:<4}".format(p.pid, p.arrival, p.burst, p.priority))
+
+def bankers_algorithm(n, m, allocation, maximum, available):
+    need = []
+    for i in range(n):
+        row = []
+        for j in range(m):
+            row.append(maximum[i][j] - allocation[i][j])
+        need.append(row)
+    work = available[:]
+    finish = [False] * n
+    safe_sequence = []
+    while True:
+        found = False
+        for i in range(n):
+            if not finish[i]:
+                if all(need[i][j] <= work[j] for j in range(m)):
+                    for j in range(m):
+                        work[j] += allocation[i][j]
+                    finish[i] = True
+                    safe_sequence.append(i)
+                    found = True
+        if not found:
+            break
+    is_safe = all(finish)
+    return is_safe, safe_sequence, need
+
+def bankers_manual():
+    n = int(input("Enter number of processes: "))
+    m = int(input("Enter number of resource types: "))
+    allocation = []
+    maximum = []
+    print("Enter Allocation matrix rows separated by spaces:")
+    for i in range(n):
+        row = list(map(int, input(f"Allocation for P{i}: ").split()))
+        allocation.append(row)
+    print("Enter Maximum matrix rows separated by spaces:")
+    for i in range(n):
+        row = list(map(int, input(f"Maximum for P{i}: ").split()))
+        maximum.append(row)
+    available = list(map(int, input("Enter Available vector: ").split()))
+    is_safe, seq, need = bankers_algorithm(n, m, allocation, maximum, available)
+    print("\nNeed:")
+    for i in range(n):
+        print(f"P{i}: {need[i]}")
+    print()
+    if is_safe:
+        print("System is in a SAFE state.")
+        print("Safe sequence:", " -> ".join(f"P{i}" for i in seq))
+    else:
+        print("System is in an UNSAFE state.")
+
+def bankers_sample():
+    n = 4
+    m = 3
+    allocation = [
+        [1, 0, 2],
+        [0, 2, 1],
+        [3, 1, 0],
+        [2, 1, 1],
+    ]
+    maximum = [
+        [3, 2, 3],
+        [1, 3, 3],
+        [4, 2, 1],
+        [3, 2, 2],
+    ]
+    available = [2, 1, 2]
+    print("\nSample Banker's Data")
+    print("Allocation:")
+    for i in range(n):
+        print(f"P{i}: {allocation[i]}")
+    print("Maximum:")
+    for i in range(n):
+        print(f"P{i}: {maximum[i]}")
+    print("Available:", available)
+    is_safe, seq, need = bankers_algorithm(n, m, allocation, maximum, available)
+    print("\nNeed:")
+    for i in range(n):
+        print(f"P{i}: {need[i]}")
+    print()
+    if is_safe:
+        print("System is in a SAFE state.")
+        print("Safe sequence:", " -> ".join(f"P{i}" for i in seq))
+    else:
+        print("System is in an UNSAFE state.")
+
+def run_cpu_scheduling(processes, quantum):
+    print_processes_list(processes)
+    metrics = {}
+    procs_fcfs, gantt_fcfs = schedule_fcfs(processes)
+    metrics["FCFS"] = print_results("FCFS", procs_fcfs, gantt_fcfs)
+    plot_gantt_chart(gantt_fcfs, "FCFS Gantt Chart")
+
+    procs_sjf, gantt_sjf = schedule_sjf(processes)
+    metrics["SJF"] = print_results("SJF (Non-preemptive)", procs_sjf, gantt_sjf)
+    plot_gantt_chart(gantt_sjf, "SJF Gantt Chart")
+
+    procs_prio, gantt_prio = schedule_priority(processes)
+    metrics["PRIORITY"] = print_results("Priority Scheduling", procs_prio, gantt_prio)
+    plot_gantt_chart(gantt_prio, "Priority Gantt Chart")
+
+    procs_rr, gantt_rr = schedule_rr(processes, quantum)
+    metrics["RR"] = print_results(f"Round Robin (q = {quantum})", procs_rr, gantt_rr)
+    plot_gantt_chart(gantt_rr, "Round Robin Gantt Chart")
+
+    plot_comparison(metrics)
+
+def print_header():
+    print("=" * 70)
+    print("Operating Systems Project Simulation")
+    print("CPU Scheduling Algorithms and Banker's Algorithm")
+    print("=" * 70)
+    print("Prepared for:")
+    print("1) Nada Ali Alduraini   - 44403421")
+    print("2) Najla Abdulwahab     - 44254916")
+    print("3) Raneem Marwan Kamal  - 44452245")
+    print("4) Maha Khalid Alhababi - 44458608")
+    print("5) Ghaidaa Misfer Alqithami  - 44454420")
+    print("=" * 70)
+
+def main():
+    print_header()
+    while True:
+        print("\nMain Menu")
+        print("1. CPU scheduling with manual input")
+        print("2. CPU scheduling with random sample")
+        print("3. Banker's Algorithm with manual input")
+        print("4. Banker's Algorithm with sample data")
+        print("5. Exit")
+        choice = input("Enter choice: ")
+        if choice == "1":
+            processes = manual_processes()
+            q = int(input("Enter time quantum for Round Robin: "))
+            run_cpu_scheduling(processes, q)
+        elif choice == "2":
+            n = int(input("Enter number of processes for random sample: "))
+            q = int(input("Enter time quantum for Round Robin: "))
+            processes = generate_random_processes(n)
+            run_cpu_scheduling(processes, q)
+        elif choice == "3":
+            bankers_manual()
+        elif choice == "4":
+            bankers_sample()
+        elif choice == "5":
+            break
+        else:
+            print("Invalid choice, try again.")
+
+if __name__ == "__main__":
+    main()
